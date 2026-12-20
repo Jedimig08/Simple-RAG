@@ -1,38 +1,21 @@
-import os
+import chromadb
+from pathlib import Path
 
-dataset = []
+# Database location
+PROJECT_DIR = Path(__file__).resolve().parent
+DB_PATH = PROJECT_DIR / "chroma_db"
 
-def dataset():
-    folders = [
-        os.path.expanduser("~/Documents"),
-        os.path.expanduser("~/Desktop"),
-        os.path.expanduser("~/Downloads")
-    ]
+# Connect to persistent database
+client = chromadb.PersistentClient(
+    path=str(DB_PATH)
+)
 
-    for folder in folders:
+# Create or retrieve our collection
+collection = client.get_or_create_collection(
+    name="computer_files",
+    metadata={"hnsw:space": "cosine"}
+)
 
-        if not os.path.isdir(folder):
-            continue
-
-        for root, dirs, files in os.walk(folder):
-
-            for filename in files:
-
-                filepath = os.path.join(root, filename)
-
-                try:
-                    with open(filepath, "r", encoding="utf-8") as file:
-                        content = file.read()
-
-                        if content.strip():
-                            dataset.append({
-                                "filename": filename,
-                                "path": filepath,
-                                "content": content
-                            })
-
-                except (UnicodeDecodeError, PermissionError, OSError):
-                    continue
-
-    print(f"Loaded {len(dataset)} text files")
-    return dataset
+print("Connected to ChromaDB!")
+print(f"Stored chunks: {collection.count()}")
+print(f"Database location: {DB_PATH}")
