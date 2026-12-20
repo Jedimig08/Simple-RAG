@@ -12,7 +12,7 @@ client = chromadb.PersistentClient(
 
 # Create or retrieve our collection
 collection = client.get_or_create_collection(
-    name="computer_files",
+    name="computer_files_minilm",
     metadata={"hnsw:space": "cosine"}
 )
 

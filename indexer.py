@@ -10,7 +10,7 @@ from database import collection
 # CONFIGURATION
 # ==========================================
 
-EMBEDDING_MODEL = "hf.co/CompendiumLabs/bge-base-en-v1.5-gguf"
+EMBEDDING_MODEL = "all-minilm"
 
 CHUNK_SIZE = 1200
 CHUNK_OVERLAP = 150
@@ -62,7 +62,7 @@ def make_chunk_id(filepath, file_hash, chunk_index):
 # INDEX A FILE
 # ==========================================
 
-def index_file(file_data):
+def index_file(file_data, progress=None):
 
     filename = file_data["filename"]
     filepath = file_data["path"]
@@ -100,6 +100,9 @@ def index_file(file_data):
 
         if obsolete_ids:
             collection.delete(ids=obsolete_ids)
+
+        if progress is not None:
+            progress.update(len(chunks))
 
         return "unchanged", len(chunks)
 
@@ -149,6 +152,9 @@ def index_file(file_data):
             metadatas=metadatas
         )
 
+        if progress is not None:
+            progress.update(len(batch))
+
     # ======================================
     # REMOVE OUTDATED CHUNKS
     # ======================================
@@ -175,40 +181,41 @@ def index_files(files):
     total_chunks = 0
 
     file_entries = []
-    total_bytes = 0
+    estimated_total_chunks = 0
+    chunk_step = CHUNK_SIZE - CHUNK_OVERLAP
 
     for filepath in files:
+        file_entries.append(filepath)
+
         try:
             file_size = os.path.getsize(filepath)
         except OSError:
             file_size = 0
 
-        file_entries.append((filepath, file_size))
-        total_bytes += file_size
+        estimated_total_chunks += (
+            file_size + chunk_step - 1
+        ) // chunk_step
 
     # Process all discovered files
     with tqdm(
-        total=total_bytes,
-        desc="Indexing",
-        unit="B",
-        unit_scale=True,
-        unit_divisor=1024
+        total=estimated_total_chunks,
+        desc="Indexing (estimated)",
+        unit="chunk"
     ) as progress:
 
-        for filepath, file_size in file_entries:
+        for filepath in file_entries:
 
             # Read one file
             file_data = load_file(filepath)
 
             if file_data is None:
                 skipped += 1
-                progress.update(file_size)
                 continue
 
             try:
 
                 # Send file to the individual indexer
-                status, chunk_count = index_file(file_data)
+                status, chunk_count = index_file(file_data, progress)
 
                 if status == "indexed":
                     indexed += 1
@@ -227,8 +234,6 @@ def index_files(files):
                 tqdm.write(
                     f"Failed: {filepath} - {error}"
                 )
-
-            progress.update(file_size)
 
             progress.set_postfix(
                 indexed=indexed,
