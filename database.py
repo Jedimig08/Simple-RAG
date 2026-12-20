@@ -1,17 +1,38 @@
-# Each element in the VECTOR_DB will be a tuple (chunk, embedding)
-# The embedding is a list of floats, for example: [0.1, 0.04, -0.34, 0.21, ...]
-from dataset import dataset
-from main import EMBEDDING_MODEL
+import os
 
+dataset = []
 
-VECTOR_DB = []
+def dataset():
+    folders = [
+        os.path.expanduser("~/Documents"),
+        os.path.expanduser("~/Desktop"),
+        os.path.expanduser("~/Downloads")
+    ]
 
-def add_chunk_to_database(chunk):
-  embedding = ollama.embed(model=EMBEDDING_MODEL, input=chunk)['embeddings'][0]
-  VECTOR_DB.append((chunk, embedding))
+    for folder in folders:
 
-def database():
-    for i, chunk in enumerate(dataset):
-        add_chunk_to_database(chunk)
-    print(f'Added chunk {i+1}/{len(dataset)} to the database')
-    return VECTOR_DB
+        if not os.path.isdir(folder):
+            continue
+
+        for root, dirs, files in os.walk(folder):
+
+            for filename in files:
+
+                filepath = os.path.join(root, filename)
+
+                try:
+                    with open(filepath, "r", encoding="utf-8") as file:
+                        content = file.read()
+
+                        if content.strip():
+                            dataset.append({
+                                "filename": filename,
+                                "path": filepath,
+                                "content": content
+                            })
+
+                except (UnicodeDecodeError, PermissionError, OSError):
+                    continue
+
+    print(f"Loaded {len(dataset)} text files")
+    return dataset
