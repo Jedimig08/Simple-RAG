@@ -79,7 +79,10 @@ def discover_files():
     readable_size = 0
     scanned = 0
 
-    print(f"\nScanning home directory: {HOME_DIR}\n")
+    print("\nScanning configured directories:\n")
+
+    for folder in SCAN_DIRS:
+        print(f" - {folder}")
 
     def handle_error(error):
         tqdm.write(
