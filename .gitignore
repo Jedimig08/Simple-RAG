@@ -226,3 +226,4 @@ chroma_db/
 
 # Local machine configuration
 config.toml
+data/
