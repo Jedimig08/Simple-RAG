@@ -1,0 +1,235 @@
+from tqdm import tqdm
+from dataset import load_file
+import hashlib
+import ollama   
+from database import collection
+
+
+# ==========================================
+# CONFIGURATION
+# ==========================================
+
+EMBEDDING_MODEL = "hf.co/CompendiumLabs/bge-base-en-v1.5-gguf"
+
+CHUNK_SIZE = 1200
+CHUNK_OVERLAP = 150
+
+BATCH_SIZE = 32
+
+
+# ==========================================
+# TEXT CHUNKING
+# ==========================================
+
+def split_into_chunks(text):
+
+    chunks = []
+
+    step = CHUNK_SIZE - CHUNK_OVERLAP
+
+    for start in range(0, len(text), step):
+
+        chunk = text[start:start + CHUNK_SIZE].strip()
+
+        if chunk:
+            chunks.append(chunk)
+
+    return chunks
+
+
+# ==========================================
+# GENERATE CHUNK IDs
+# ==========================================
+
+def make_chunk_id(filepath, file_hash, chunk_index):
+
+    identifier = (
+        f"{filepath}:"
+        f"{file_hash}:"
+        f"{EMBEDDING_MODEL}:"
+        f"{CHUNK_SIZE}:"
+        f"{CHUNK_OVERLAP}:"
+        f"{chunk_index}"
+    )
+
+    return hashlib.sha256(
+        identifier.encode("utf-8")
+    ).hexdigest()
+
+
+# ==========================================
+# INDEX A FILE
+# ==========================================
+
+def index_file(file_data):
+
+    filename = file_data["filename"]
+    filepath = file_data["path"]
+    content = file_data["content"]
+    file_hash = file_data["file_hash"]
+
+    # Split the file
+    chunks = split_into_chunks(content)
+
+    if not chunks:
+
+        return "empty", 0
+
+    # Retrieve previously indexed chunks for this file
+    existing = collection.get(
+        where={"path": filepath},
+        include=["metadatas"]
+    )
+
+    old_ids = existing["ids"]
+
+    # Generate IDs for the new chunks
+    expected_ids = [
+        make_chunk_id(filepath, file_hash, i)
+        for i in range(len(chunks))
+    ]
+
+    # Check whether the file is already indexed
+    if set(expected_ids).issubset(set(old_ids)):
+
+        obsolete_ids = [
+            item_id for item_id in old_ids
+            if item_id not in expected_ids
+        ]
+
+        if obsolete_ids:
+            collection.delete(ids=obsolete_ids)
+
+        return "unchanged", len(chunks)
+
+    # ======================================
+    # VECTORIZE AND STORE IN BATCHES
+    # ======================================
+
+    for start in range(0, len(chunks), BATCH_SIZE):
+
+        batch = chunks[start:start + BATCH_SIZE]
+
+        # Generate embeddings using Ollama
+        response = ollama.embed(
+            model=EMBEDDING_MODEL,
+            input=batch
+        )
+
+        embeddings = response["embeddings"]
+
+        if len(embeddings) != len(batch):
+            raise RuntimeError(
+                "Embedding count does not match chunk count"
+            )
+
+        # Create chunk IDs
+        ids = [
+            make_chunk_id(filepath, file_hash, start + i)
+            for i in range(len(batch))
+        ]
+
+        # Store source information
+        metadatas = [
+            {
+                "filename": filename,
+                "path": filepath,
+                "file_hash": file_hash,
+                "chunk_index": start + i
+            }
+            for i in range(len(batch))
+        ]
+
+        # Send vectors and text to ChromaDB
+        collection.upsert(
+            ids=ids,
+            documents=batch,
+            embeddings=embeddings,
+            metadatas=metadatas
+        )
+
+    # ======================================
+    # REMOVE OUTDATED CHUNKS
+    # ======================================
+
+    obsolete_ids = [
+        item_id for item_id in old_ids
+        if item_id not in expected_ids
+    ]
+
+    if obsolete_ids:
+        collection.delete(ids=obsolete_ids)
+
+    return "indexed", len(chunks)
+
+
+def index_files(files):
+
+    print("\nStarting indexing...\n")
+
+    indexed = 0
+    unchanged = 0
+    skipped = 0
+    failed = 0
+    total_chunks = 0
+
+    # Process all discovered files
+    with tqdm(
+        files,
+        desc="Indexing files",
+        unit="file"
+    ) as progress:
+
+        for filepath in progress:
+
+            # Read one file
+            file_data = load_file(filepath)
+
+            if file_data is None:
+                skipped += 1
+                continue
+
+            try:
+
+                # Send file to the individual indexer
+                status, chunk_count = index_file(file_data)
+
+                if status == "indexed":
+                    indexed += 1
+                    total_chunks += chunk_count
+
+                elif status == "unchanged":
+                    unchanged += 1
+
+                else:
+                    skipped += 1
+
+                progress.set_postfix(
+                    indexed=indexed,
+                    unchanged=unchanged,
+                    failed=failed
+                )
+
+            except Exception as error:
+
+                failed += 1
+
+                tqdm.write(
+                    f"Failed: {filepath} - {error}"
+                )
+
+    # Final report
+    print("\n========== INDEXING COMPLETE ==========")
+
+    print(f"New/updated files: {indexed}")
+    print(f"Unchanged files:   {unchanged}")
+    print(f"Skipped files:     {skipped}")
+    print(f"Failed files:      {failed}")
+
+    print("---------------------------------------")
+
+    print(f"New chunks:        {total_chunks}")
+    print(f"Total DB chunks:   {collection.count()}")
+
+    print("=======================================\n")
+
