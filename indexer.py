@@ -1,6 +1,7 @@
 from tqdm import tqdm
 from dataset import load_file
 import hashlib
+import os
 import ollama   
 from database import collection
 
@@ -173,20 +174,35 @@ def index_files(files):
     failed = 0
     total_chunks = 0
 
+    file_entries = []
+    total_bytes = 0
+
+    for filepath in files:
+        try:
+            file_size = os.path.getsize(filepath)
+        except OSError:
+            file_size = 0
+
+        file_entries.append((filepath, file_size))
+        total_bytes += file_size
+
     # Process all discovered files
     with tqdm(
-        files,
-        desc="Indexing files",
-        unit="file"
+        total=total_bytes,
+        desc="Indexing",
+        unit="B",
+        unit_scale=True,
+        unit_divisor=1024
     ) as progress:
 
-        for filepath in progress:
+        for filepath, file_size in file_entries:
 
             # Read one file
             file_data = load_file(filepath)
 
             if file_data is None:
                 skipped += 1
+                progress.update(file_size)
                 continue
 
             try:
@@ -204,12 +220,6 @@ def index_files(files):
                 else:
                     skipped += 1
 
-                progress.set_postfix(
-                    indexed=indexed,
-                    unchanged=unchanged,
-                    failed=failed
-                )
-
             except Exception as error:
 
                 failed += 1
@@ -217,6 +227,14 @@ def index_files(files):
                 tqdm.write(
                     f"Failed: {filepath} - {error}"
                 )
+
+            progress.update(file_size)
+
+            progress.set_postfix(
+                indexed=indexed,
+                unchanged=unchanged,
+                failed=failed
+            )
 
     # Final report
     print("\n========== INDEXING COMPLETE ==========")
