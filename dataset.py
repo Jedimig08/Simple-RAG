@@ -8,7 +8,18 @@ from tqdm import tqdm
 # CONFIGURATION
 # ==========================================
 
-HOME_DIR = os.path.expanduser("~")
+import tomllib
+from pathlib import Path
+
+CONFIG_PATH = Path(__file__).parent / "config.toml"
+
+with open(CONFIG_PATH, "rb") as file:
+    config = tomllib.load(file)
+
+SCAN_DIRS = [
+    Path(folder).expanduser()
+    for folder in config["scan_dirs"]
+]
 
 SKIP_DIRS = {
     ".git",
@@ -86,38 +97,44 @@ def discover_files():
         unit="file"
     ) as progress:
 
-        for root, dirs, files in os.walk(
-            HOME_DIR,
-            topdown=True,
-            onerror=handle_error,
-            followlinks=False
-        ):
+        for scan_dir in SCAN_DIRS:
 
-            dirs[:] = [
-                d for d in dirs
-                if d not in SKIP_DIRS
-                and not os.path.islink(os.path.join(root, d))
-            ]
+            if not scan_dir.is_dir():
+                print(f"Directory not found: {scan_dir}")
+                continue
 
-            for filename in files:
+            for root, dirs, files in os.walk(
+                scan_dir,
+                topdown=True,
+                onerror=handle_error,
+                followlinks=False
+            ):
 
-                filepath = os.path.join(root, filename)
+                dirs[:] = [
+                    d for d in dirs
+                    if d not in SKIP_DIRS
+                    and not os.path.islink(os.path.join(root, d))
+                ]
 
-                progress.update(1)
+                for filename in files:
 
-                if os.path.islink(filepath):
-                    continue
+                    filepath = os.path.join(root, filename)
 
-                try:
-                    if os.path.isfile(filepath):
-                        file_size = os.path.getsize(filepath)
+                    progress.update(1)
 
-                        candidate_files.append(os.path.abspath(filepath))
-                        total_size += file_size
-                        scanned += 1
+                    if os.path.islink(filepath):
+                        continue
 
-                except OSError:
-                    continue
+                    try:
+                        if os.path.isfile(filepath):
+                            file_size = os.path.getsize(filepath)
+
+                            candidate_files.append(os.path.abspath(filepath))
+                            total_size += file_size
+                            scanned += 1
+
+                    except OSError:
+                        continue
 
 
 
