@@ -1,25 +1,62 @@
 import time
-from concurrent.futures import ThreadPoolExecutor
 
 import ollama
+from tqdm import tqdm
 
 
-MODEL = "hf.co/CompendiumLabs/bge-base-en-v1.5-gguf"
 BATCH = ["benchmark text " * 100] * 32
 
 
-def embed(_):
-    return ollama.embed(model=MODEL, input=BATCH)
+def embed(model):
+    return ollama.embed(model=model, input=BATCH)
 
 
-def measure(workers):
+def get_embedding_models():
+    embedding_models = []
+
+    for model in ollama.list().models:
+        details = ollama.show(model.model)
+        if "embedding" in details.capabilities:
+            embedding_models.append(model)
+
+    return embedding_models
+
+
+def select_embedding_model():
+    models = get_embedding_models()
+
+    if not models:
+        raise RuntimeError("No embedding models are installed")
+
+    print("Available embedding models:")
+    for index, model in enumerate(models, start=1):
+        print(f"{index}. {model.model}")
+
+    while True:
+        choice = input("Select an embedding model: ").strip()
+
+        if choice.isdecimal():
+            index = int(choice)
+            if 1 <= index <= len(models):
+                return models[index - 1].model
+
+        print("Invalid selection. Enter a number from the list.")
+
+
+def measure(model):
     times = []
 
-    for _ in range(3):
+    for run in range(3):
         start = time.perf_counter()
 
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            list(pool.map(embed, range(4)))
+        with tqdm(
+            total=4,
+            desc=f"Embedding run {run + 1}/3",
+            unit="call",
+        ) as progress:
+            for _ in range(4):
+                embed(model)
+                progress.update(1)
 
         times.append(time.perf_counter() - start)
 
@@ -27,14 +64,14 @@ def measure(workers):
 
 
 def main():
-    embed(0)
+    model = select_embedding_model()
 
-    one_worker = measure(1)
-    four_workers = measure(4)
+    with tqdm(total=1, desc="Warmup", unit="call") as progress:
+        embed(model)
+        progress.update(1)
 
-    print(f"1 worker:   {one_worker:.2f} seconds")
-    print(f"4 workers:  {four_workers:.2f} seconds")
-    print(f"Speedup:    {one_worker / four_workers:.2f}x")
+    elapsed = measure(model)
+    print(f"Embedding:  {elapsed:.2f} seconds")
 
 
 if __name__ == "__main__":
