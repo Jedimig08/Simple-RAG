@@ -4,7 +4,7 @@ from pathlib import Path
 
 # Models
 EMBEDDING_MODEL = "all-minilm"
-LANGUAGE_MODEL = "llama3.2"
+LANGUAGE_MODEL = "hf.co/bartowski/Llama-3.2-1B-Instruct-GGUF:latest"
 
 # Database location
 PROJECT_DIR = Path(__file__).resolve().parent
@@ -88,3 +88,6 @@ def main():
     print('Chatbot response:')
     for chunk in stream:
         print(chunk['message']['content'], end='', flush=True)
+
+if __name__ == "__main__":
+    main()
