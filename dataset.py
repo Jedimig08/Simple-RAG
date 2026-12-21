@@ -55,7 +55,8 @@ CACHE_TOOLCHAIN_DIRS = {
     ".gnupg",
     ".aws",
     ".kube",
-    ".ollama"
+    ".ollama",
+    "skills"
 }
 
 PERSONAL_EXTENSIONS = {
@@ -67,6 +68,13 @@ PERSONAL_EXTENSIONS = {
     ".py", ".rs", ".js", ".ts",
     ".sh", ".sql",
     ".db", ".sqlite", ".sqlite3",
+}
+
+LOG_CONTENT_EXTENSIONS = {
+    ".md", ".markdown", ".txt", ".rtf",
+    ".json", ".jsonl", ".html", ".csv", ".xml",
+    ".yaml", ".yml", ".toml",
+    ".py", ".rs", ".js", ".ts", ".sh", ".sql",
 }
 
 LOG_DIRS = {
@@ -130,6 +138,9 @@ def has_personal_extension(filepath):
 
 
 def has_log_content(filepath):
+    if Path(filepath).suffix.lower() not in LOG_CONTENT_EXTENSIONS:
+        return False
+
     try:
         with open(filepath, "r", encoding="utf-8-sig") as file:
             sample = file.read(64 * 1024)
@@ -298,22 +309,26 @@ def discover_files():
                     if os.path.islink(filepath):
                         continue
 
-                    if is_log_file(filepath):
-                        log_files += 1
+                    try:
+                        if not os.path.isfile(filepath):
+                            continue
+                    except OSError:
                         continue
 
                     if not has_personal_extension(filepath):
                         unsupported_files += 1
                         continue
 
+                    if is_log_file(filepath):
+                        log_files += 1
+                        continue
+
                     try:
-                        if os.path.isfile(filepath):
-                            file_size = os.path.getsize(filepath)
+                        file_size = os.path.getsize(filepath)
 
-                            candidate_files.append(os.path.abspath(filepath))
-                            total_size += file_size
-                            scanned += 1
-
+                        candidate_files.append(os.path.abspath(filepath))
+                        total_size += file_size
+                        scanned += 1
                     except OSError:
                         continue
 
