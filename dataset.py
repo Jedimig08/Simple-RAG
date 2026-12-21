@@ -14,7 +14,6 @@ from pathlib import Path
 
 CONFIG_PATH = Path(__file__).parent / "config.toml"
 PROJECT_DIR = Path(__file__).resolve().parent
-INDEX_MANIFEST_PATH = PROJECT_DIR / "index_manifest.txt"
 
 with open(CONFIG_PATH, "rb") as file:
     config = tomllib.load(file)
@@ -56,8 +55,38 @@ CACHE_TOOLCHAIN_DIRS = {
     ".aws",
     ".kube",
     ".ollama",
-    "skills"
+    "skills",
+    "android",
+    "sdk",
+    "build-tools",
+    "platforms",
+    "system-images",
+    "ndk",
+    "cmdline-tools",
+    "arduino",
+    "docs",
+    "doc",
+    "html",
+    "doxygen",
+    "javadoc",
+    "site",
+    "examples",
+    "third_party",
+    "third-party",
+    "vendor",
+    "chroma_db",
+    "dist",
+    "obj",
+    "out"
 }
+
+ALLOWED_HIDDEN_DIRS = set()
+
+TOOLCHAIN_DIR_PREFIXES = (
+    "esp-idf",
+)
+
+MIN_FILE_BYTES = 256
 
 PERSONAL_EXTENSIONS = {
     ".md", ".markdown", ".txt",
@@ -82,6 +111,46 @@ LOG_DIRS = {
     "logs",
     "logging"
 }
+
+JUNK_FILENAME_PATTERN = re.compile(
+    r"(?:"
+    r"(?:license|licence|copying|notice|authors|contributors|changelog|copyright)"
+    r"(?:[._-].*)?"
+    r"|cmakelists\.txt"
+    r"|makefile(?:\..*)?"
+    r"|.*\.cmake"
+    r"|package\.xml"
+    r"|androidmanifest\.xml"
+    r"|keywords\.txt"
+    r"|.*[.-]gdb\.py"
+    r"|ci\.yml"
+    r"|idf_component\.yml"
+    r"|syscfg\.yml"
+    r"|pkg\.yml"
+    r"|\.build-test-rules\.yml"
+    r"|partitions(?:_.*)?\.csv"
+    r"|(?:verified_contents|entries|state|plugin)\.json"
+    r"|strings\.xml"
+    r"|dimens(?:_.*)?\.xml"
+    r"|donottranslate-.*\.xml"
+    r"|(?:colors|attrs|ids|bools|integers|arrays)\.xml"
+    r"|styles(?:_.*)?\.xml"
+    r"|.*\.min\.js"
+    r"|jquery(?:\..*)?\.js"
+    r"|menu(?:data)?\.js"
+    r"|search(?:data)?\.js"
+    r"|annotated\.html"
+    r"|classes\.html"
+    r"|files\.html"
+    r"|functions(?:_.*)?\.html"
+    r"|pages\.html"
+    r"|md_.*\.html"
+    r"|.*_8h_source\.html"
+    r"|.*-members\.html"
+    r"|(?:loaderror|nodomain)\.html"
+    r")",
+    re.IGNORECASE,
+)
 
 LOG_NAME_PATTERN = re.compile(
     r"(?:"
@@ -108,6 +177,15 @@ LOG_LEVEL_PATTERN = re.compile(
     re.IGNORECASE
 )
 
+LOG_LEVEL_PREFIX_PATTERN = re.compile(
+    r"^\s*(?:"
+    r"\[(?:TRACE|DEBUG|INFO|WARN(?:ING)?|ERROR|FATAL)\]"
+    r"|"
+    r"(?:TRACE|DEBUG|INFO|WARN(?:ING)?|ERROR|FATAL)\b"
+    r")",
+    re.IGNORECASE
+)
+
 STACK_TRACE_PATTERN = re.compile(
     r"(?:"
     r"^\s*(?:at|traceback|caused by)\b"
@@ -119,10 +197,37 @@ STACK_TRACE_PATTERN = re.compile(
 
 
 def is_cache_toolchain_directory(name):
-    return name.lower() in {
-        directory.lower()
-        for directory in CACHE_TOOLCHAIN_DIRS
-    }
+    lowered = name.lower()
+
+    return (
+        lowered in {
+            directory.lower()
+            for directory in CACHE_TOOLCHAIN_DIRS
+        }
+        or lowered.startswith(TOOLCHAIN_DIR_PREFIXES)
+    )
+
+
+def is_hidden_directory(name):
+    return (
+        name.startswith(".")
+        and name.lower() not in {
+            directory.lower()
+            for directory in ALLOWED_HIDDEN_DIRS
+        }
+    )
+
+
+def is_project_directory(path):
+    return os.path.abspath(path) == str(PROJECT_DIR)
+
+
+def is_junk_filename(name):
+    return bool(JUNK_FILENAME_PATTERN.fullmatch(name))
+
+
+def is_too_small(file_size):
+    return file_size < MIN_FILE_BYTES
 
 
 def is_log_directory(name):
@@ -165,16 +270,23 @@ def has_log_content(filepath):
         bool(LOG_LEVEL_PATTERN.search(line))
         for line in lines
     )
+    formatted_level_lines = sum(
+        bool(LOG_LEVEL_PREFIX_PATTERN.match(line))
+        for line in lines
+    )
     stack_trace_lines = len(STACK_TRACE_PATTERN.findall(sample))
 
     return (
         timestamp_lines >= 3
-        or level_lines >= 2
+        or (
+            timestamp_lines >= 2
+            and level_lines >= 2
+        )
+        or formatted_level_lines >= 3
         or (
             timestamp_lines >= 1
-            and level_lines >= 1
+            and stack_trace_lines >= 3
         )
-        or stack_trace_lines >= 3
     )
 
 
@@ -183,19 +295,6 @@ def is_log_file(filepath):
         has_log_filename(os.path.basename(filepath))
         or has_log_content(filepath)
     )
-
-
-def write_index_manifest(files):
-    try:
-        INDEX_MANIFEST_PATH.write_text(
-            "\n".join(files) + ("\n" if files else ""),
-            encoding="utf-8"
-        )
-
-    except OSError as error:
-        raise RuntimeError(
-            f"Could not write index manifest: {INDEX_MANIFEST_PATH}"
-        ) from error
 
 
 # ==========================================
@@ -243,8 +342,12 @@ def discover_files():
     log_files = 0
     unreadable_files = 0
     cache_directories = 0
+    hidden_directories = 0
+    project_directories = 0
     log_directories = 0
     unsupported_files = 0
+    junk_files = 0
+    tiny_files = 0
 
     print("\nScanning configured directories:\n")
 
@@ -280,12 +383,25 @@ def discover_files():
                 followlinks=False
             ):
 
+                if is_project_directory(root):
+                    dirs[:] = []
+                    files[:] = []
+                    continue
+
                 kept_dirs = []
 
                 for directory in dirs:
                     directory_path = os.path.join(root, directory)
 
                     if os.path.islink(directory_path):
+                        continue
+
+                    if is_project_directory(directory_path):
+                        project_directories += 1
+                        continue
+
+                    if is_hidden_directory(directory):
+                        hidden_directories += 1
                         continue
 
                     if is_cache_toolchain_directory(directory):
@@ -319,18 +435,26 @@ def discover_files():
                         unsupported_files += 1
                         continue
 
+                    if is_junk_filename(filename):
+                        junk_files += 1
+                        continue
+
                     if is_log_file(filepath):
                         log_files += 1
                         continue
 
                     try:
                         file_size = os.path.getsize(filepath)
-
-                        candidate_files.append(os.path.abspath(filepath))
-                        total_size += file_size
-                        scanned += 1
                     except OSError:
                         continue
+
+                    if is_too_small(file_size):
+                        tiny_files += 1
+                        continue
+
+                    candidate_files.append(os.path.abspath(filepath))
+                    total_size += file_size
+                    scanned += 1
 
 
 
@@ -357,7 +481,6 @@ def discover_files():
 
     # Remove duplicate paths
     readable_files = sorted(set(readable_files))
-    write_index_manifest(readable_files)
 
     # --------------------------------------
     # SCAN REPORT
@@ -368,14 +491,17 @@ def discover_files():
     print(f"Data files:             {len(readable_files)}")
     print(f"Log files skipped:      {log_files}")
     print(f"Unreadable files:       {unreadable_files}")
+    print(f"Hidden dirs skipped:    {hidden_directories}")
     print(f"Cache/toolchain dirs:   {cache_directories}")
+    print(f"Project dirs skipped:   {project_directories}")
     print(f"Log dirs skipped:       {log_directories}")
+    print(f"Junk filenames skipped: {junk_files}")
+    print(f"Tiny files skipped:     {tiny_files}")
     print(f"Unsupported files:      {unsupported_files}")
 
     print("-----------------------------------")
     print(f"Total size scanned:     {format_size(total_size)}")
     print(f"Files to index size:    {format_size(readable_size)}")
-    print(f"Index manifest:         {INDEX_MANIFEST_PATH}")
     print("===================================\n")
 
     return readable_files

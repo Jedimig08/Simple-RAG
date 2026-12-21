@@ -45,11 +45,13 @@ scan_dirs = [
 `config.toml` is local and ignored by Git. Existing configuration is not
 overwritten when `setup.sh` runs again.
 
-The initial scan skips common cache and toolchain directories, log directories,
-and log files. Files with ambiguous names are sampled for log-like timestamps,
-levels, and stack traces. Keep `scan_dirs` limited to directories that should
-be indexed. The scan writes the exact selected paths to `index_manifest.txt`
-for debugging and reports their total size.
+The scan skips hidden directories (unless named in `ALLOWED_HIDDEN_DIRS`),
+common cache and toolchain directories, this project's own directory, log
+directories, log files, generated/legal filenames such as `LICENSE.txt`,
+`strings.xml`, and `CMakeLists.txt`, and files smaller than `MIN_FILE_BYTES`.
+Files with ambiguous names are sampled for log-like timestamps, levels, and
+stack traces. Keep `scan_dirs` limited to directories that should be indexed.
+The scan reports the selected files' total size along with skip counters.
 
 ## Install and start Ollama
 
