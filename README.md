@@ -1,7 +1,23 @@
 # Simple-RAG
 
-Simple-RAG scans configured directories, reads text files, generates embeddings
-with Ollama, and stores them in a local ChromaDB database.
+Simple-RAG selects personal text files from configured directories, generates
+embeddings with a local Ollama model, and stores them in a ChromaDB collection.
+`export.py` uses the same selection logic to copy the dataset to a USB drive or
+a local directory without touching the database.
+
+## Features
+
+- Two-phase discovery that prunes cache, toolchain, hidden, and log directories
+  before reading any files.
+- Content filtering: log detection, generated/legal filename patterns, minimum
+  file size, and UTF-8 readability checks.
+- Incremental indexing with stable chunk IDs: unchanged files are skipped and
+  obsolete chunks are deleted.
+- Batched Ollama embeddings with progress reporting in chunks/s and a best-fit
+  B/s, KB/s, MB/s, or GB/s rate.
+- Standalone export to a USB drive or local directory with resume support and a
+  dry-run mode.
+- Stdlib unit tests for filters, indexing, main wiring, and export destinations.
 
 ## Set up a new computer
 
@@ -31,8 +47,8 @@ The setup script does not install Ollama.
 
 ## Configure which directories to scan
 
-`setup.sh` creates a local `config.toml` from `config.example.toml`. Edit
-`config.toml` to choose the directories to scan:
+`config.toml` is local, ignored by Git, and is not overwritten by `setup.sh`.
+It contains a list of directories to walk:
 
 ```toml
 scan_dirs = [
@@ -42,16 +58,76 @@ scan_dirs = [
 ]
 ```
 
-`config.toml` is local and ignored by Git. Existing configuration is not
-overwritten when `setup.sh` runs again.
+`~` scans the entire home directory, including config and toolchain folders;
+the filters described below remove the useless files. Narrow `scan_dirs` to
+speed up the scan.
 
-The scan skips hidden directories (unless named in `ALLOWED_HIDDEN_DIRS`),
-common cache and toolchain directories, this project's own directory, log
-directories, log files, generated/legal filenames such as `LICENSE.txt`,
-`strings.xml`, and `CMakeLists.txt`, and files smaller than `MIN_FILE_BYTES`.
-Files with ambiguous names are sampled for log-like timestamps, levels, and
-stack traces. Keep `scan_dirs` limited to directories that should be indexed.
-The scan reports the selected files' total size along with skip counters.
+Filtering is controlled by constants at the top of `dataset.py`:
+
+| Setting | Effect |
+| --- | --- |
+| `PERSONAL_EXTENSIONS` | Only these text/document extensions are candidates. |
+| `ALLOWED_HIDDEN_DIRS` | Dot-directories to keep; empty by default, so all hidden dirs are skipped. |
+| `CACHE_TOOLCHAIN_DIRS` | Directory names pruned anywhere in the tree (`.git`, `.venv`, `node_modules`, `Android`, `Sdk`, `docs`, `html`, `examples`, `vendor`, `chroma_db`, …). |
+| `TOOLCHAIN_DIR_PREFIXES` | Name prefixes pruned as toolchains (`esp-idf`). |
+| `LOG_DIRS` | Directory names pruned as log folders (`log`, `logs`, `logging`). |
+| `JUNK_FILENAME_PATTERN` | Filename patterns skipped: licenses/notices, `CMakeLists.txt`, Android resource XML, generated JS/HTML, `keywords.txt`, CI/YAML metadata, etc. |
+| `MIN_FILE_BYTES` | Files smaller than 256 bytes are skipped. |
+
+## How the code works
+
+### Discovery and filtering — `dataset.py`
+
+`discover_files()` runs in two phases:
+
+1. **Discover** — walks every directory in `SCAN_DIRS` with `os.walk`. It prunes
+   symlinked directories, this project's own directory, hidden directories,
+   cache/toolchain directories, and log directories. For each file it skips
+   symlinks and non-files, unsupported extensions, junk filenames, log files,
+   and files below `MIN_FILE_BYTES`. Absolute paths and total size are collected.
+2. **Check** — `is_readable()` opens each candidate as UTF-8 with BOM support,
+   rejects empty files and binary content (NUL bytes), then the survivors are
+   deduplicated, sorted, and returned.
+
+Log detection works three ways: filenames matching `.log` or `_log`/`-log`,
+directories named `log`/`logs`/`logging`, and a 64 KB content sample. Content is
+treated as a log when it has at least 3 timestamped lines, or at least 2
+timestamped lines plus 2 level words, or at least 3 lines starting with a level
+token such as `[INFO]`, or a timestamp plus 3 stack-trace lines. Level words in
+ordinary prose no longer make a personal note look like a log.
+
+The scan prints a report with file counts, skip counters for every filter, and
+the total size scanned versus the size selected. No manifest file is written.
+`load_file()` reads one selected file and returns its name, path, UTF-8 content,
+and a SHA-256 hash of the raw bytes for the indexer.
+
+### Indexing — `indexer.py`
+
+- `CHUNK_SIZE = 1200` characters with `CHUNK_OVERLAP = 150` (a 1050-character
+  step).
+- `make_chunk_id()` hashes the path, file hash, embedding model, chunk size,
+  overlap, and chunk index, so IDs are stable across runs.
+- `index_file()` compares the expected IDs with the stored IDs for that path.
+  If they match, the file is unchanged; otherwise embeddings are generated by
+  Ollama in batches of `BATCH_SIZE = 32` and upserted into ChromaDB with
+  filename, path, file hash, and chunk index metadata. Obsolete chunks are
+  deleted.
+- `index_files()` estimates total chunks from file sizes and drives the progress
+  bar. Alongside tqdm's chunks/s it shows a `rate=` value in the best-fit unit
+  (B/s, KB/s, MB/s, GB/s), plus `indexed`, `unchanged`, and `failed` counters,
+  and prints an average rate at the end.
+
+### Database — `database.py`
+
+Creates a persistent ChromaDB client at `chroma_db/` and opens the
+`computer_files_minilm` collection with cosine distance. It prints the stored
+chunk count and database location when imported.
+
+### Entry point — `main.py`
+
+Calls `discover_files()`, stops if nothing was found, then calls
+`index_files(files)`. Discovery and indexing are separate steps, so running
+discovery on its own is possible by calling `discover_files()` directly.
 
 ## Install and start Ollama
 
@@ -67,54 +143,84 @@ Start the Ollama server:
 ollama serve
 ```
 
-In another terminal, download the embedding model used by the project:
+In another terminal, download the embedding model used by the code:
 
 ```bash
-ollama pull hf.co/CompendiumLabs/bge-base-en-v1.5-gguf
+ollama pull all-minilm
 ```
 
-Ollama must be running before `main.py` is started.
+Ollama must be running before `main.py` is started. If you change
+`EMBEDDING_MODEL` in `indexer.py`, pull that model too and rebuild the index,
+because the model name is part of every chunk ID.
 
 ## Run the project
-
-From the repository directory:
-
-```bash
-uv run python main.py
-```
-
-`uv` is not required for every run. The environment can be run directly:
 
 ```bash
 .venv/bin/python main.py
 ```
 
-Or activate it for the current terminal:
+Or with `uv`:
+
+```bash
+uv run python main.py
+```
+
+Or after activating the environment:
 
 ```bash
 source .venv/bin/activate
 python main.py
 ```
 
-## Export the dataset to a USB drive
+Deleting `chroma_db/` wipes the database; the next run recreates it empty.
 
-`export_to_usb.py` runs the same discovery filters and copies the selected files
-to a mounted USB drive. It does not create embeddings or touch ChromaDB.
+## Export the dataset — `export.py`
 
-```bash
-.venv/bin/python export_to_usb.py
-```
+`export.py` runs the same discovery filters and copies the selected files. It
+does not create embeddings, start Ollama, or touch ChromaDB.
 
-The mounted USB drive is detected automatically. When more than one is mounted,
-choose one explicitly:
+To a USB drive, auto-detected from mounted filesystems (`lsblk` USB transport
+and the usual `/run/media` and `/media` locations):
 
 ```bash
-.venv/bin/python export_to_usb.py --usb /run/media/mnadais/USB
+.venv/bin/python export.py
 ```
 
-Files are copied into `rag-dataset/` on the drive, keeping their paths relative
-to the home directory. Files already present with the same size and modified
-time are skipped. Use `--dry-run` to see what would be copied without writing.
+When more than one drive is mounted, choose one explicitly; `--usb` with no
+value still auto-detects:
+
+```bash
+.venv/bin/python export.py --usb /run/media/mnadais/USB
+```
+
+To a local directory (created if it does not exist):
+
+```bash
+.venv/bin/python export.py --dir /path/to/export
+```
+
+USB exports go into `rag-dataset/` on the drive; local exports go directly into
+the chosen directory. Directory structure is preserved relative to the home
+directory, for example `Documents/notes.md`. Files already present with the
+same size and modification time are skipped, so exports can be resumed.
+`--dry-run` discovers and reports the files without copying them. If the
+destination is inside a scanned directory, a warning is printed because later
+scans may include the exported copies.
+
+## Tests
+
+```bash
+.venv/bin/python -m unittest discover -s tests
+```
+
+- `test_dataset_filters.py` — directory, filename, size, and log filtering,
+  including an end-to-end discovery test.
+- `test_indexer.py` — rate formatting and progress postfix reporting.
+- `test_main.py` — `main()` calls the indexer only when files were found.
+- `test_export.py` — USB detection, destination selection, copying, resume, and
+  dry-run behavior.
+- `benchmark_concurrency.py` — manual benchmark helper (not part of the test
+  suite).
 
 ## Update the environment
 
@@ -129,11 +235,5 @@ preserve exact dependency versions.
 
 ## Local files
 
-The following files and directories are local or generated and are not cloned:
-
-- `.venv/`: Python virtual environment
-- `config.toml`: local scan configuration
-- `chroma_db/`: local ChromaDB database
-- `data/`: copied local data
-
-The application creates `chroma_db/` when it runs.
+`.venv/`, `config.toml`, and `chroma_db/` are local or generated and ignored by
+Git. The application creates `chroma_db/` when it runs.

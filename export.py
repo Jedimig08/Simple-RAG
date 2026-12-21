@@ -99,13 +99,31 @@ def select_usb_mount(explicit=None):
 
         mount = mounts[0]
 
-    for scan_dir in SCAN_DIRS:
-        if mount == scan_dir or scan_dir in mount.parents:
-            raise RuntimeError(
-                f"USB mount is inside a scanned directory: {mount}"
-            )
-
     return mount
+
+
+def warn_if_inside_scan_dir(destination):
+
+    for scan_dir in SCAN_DIRS:
+        if destination == scan_dir or scan_dir in destination.parents:
+            print(
+                "Warning: destination is inside a scanned directory; "
+                "future scans may include exported files."
+            )
+            return
+
+
+def select_destination(usb=None, local_dir=None):
+
+    if local_dir:
+        destination = Path(local_dir).expanduser().resolve()
+        destination.mkdir(parents=True, exist_ok=True)
+    else:
+        explicit = usb if usb not in (None, "auto") else None
+        destination = select_usb_mount(explicit) / USB_FOLDER_NAME
+
+    warn_if_inside_scan_dir(destination)
+    return destination
 
 
 def relative_destination(filepath):
@@ -165,11 +183,25 @@ def copy_files(files, destination, dry_run=False):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Copy filtered personal files to a mounted USB drive."
+        description=(
+            "Export filtered personal files to a USB drive or local "
+            "directory."
+        )
     )
-    parser.add_argument(
+    destination_options = parser.add_mutually_exclusive_group()
+    destination_options.add_argument(
         "--usb",
-        help="USB mount path (auto-detected when omitted)"
+        nargs="?",
+        const="auto",
+        default=None,
+        metavar="PATH",
+        help="export to a USB drive (auto-detected when omitted)"
+    )
+    destination_options.add_argument(
+        "--dir",
+        dest="local_dir",
+        metavar="PATH",
+        help="export to a local directory"
     )
     parser.add_argument(
         "--dry-run",
@@ -185,14 +217,12 @@ def main():
         return
 
     try:
-        mount = select_usb_mount(args.usb)
+        destination = select_destination(args.usb, args.local_dir)
     except RuntimeError as error:
-        print(f"Cannot use USB drive: {error}")
+        print(f"Cannot select destination: {error}")
         return
 
-    destination = mount / USB_FOLDER_NAME
-
-    print(f"\nUSB destination: {destination}")
+    print(f"\nExport destination: {destination}")
     if args.dry_run:
         print("Dry run: no files will be copied.\n")
 
