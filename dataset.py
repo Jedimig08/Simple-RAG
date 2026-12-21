@@ -58,6 +58,17 @@ CACHE_TOOLCHAIN_DIRS = {
     ".ollama"
 }
 
+PERSONAL_EXTENSIONS = {
+    ".md", ".markdown", ".txt",
+    ".pdf", ".docx", ".odt", ".rtf",
+    ".json", ".jsonl", ".html",
+    ".csv", ".xml",
+    ".yaml", ".yml", ".toml",
+    ".py", ".rs", ".js", ".ts",
+    ".sh", ".sql",
+    ".db", ".sqlite", ".sqlite3",
+}
+
 LOG_DIRS = {
     "log",
     "logs",
@@ -112,6 +123,10 @@ def is_log_directory(name):
 
 def has_log_filename(name):
     return bool(LOG_NAME_PATTERN.search(name))
+
+
+def has_personal_extension(filepath):
+    return Path(filepath).suffix.lower() in PERSONAL_EXTENSIONS
 
 
 def has_log_content(filepath):
@@ -218,6 +233,7 @@ def discover_files():
     unreadable_files = 0
     cache_directories = 0
     log_directories = 0
+    unsupported_files = 0
 
     print("\nScanning configured directories:\n")
 
@@ -286,6 +302,10 @@ def discover_files():
                         log_files += 1
                         continue
 
+                    if not has_personal_extension(filepath):
+                        unsupported_files += 1
+                        continue
+
                     try:
                         if os.path.isfile(filepath):
                             file_size = os.path.getsize(filepath)
@@ -335,6 +355,7 @@ def discover_files():
     print(f"Unreadable files:       {unreadable_files}")
     print(f"Cache/toolchain dirs:   {cache_directories}")
     print(f"Log dirs skipped:       {log_directories}")
+    print(f"Unsupported files:      {unsupported_files}")
 
     print("-----------------------------------")
     print(f"Total size scanned:     {format_size(total_size)}")
