@@ -96,6 +96,26 @@ source .venv/bin/activate
 python main.py
 ```
 
+## Export the dataset to a USB drive
+
+`export_to_usb.py` runs the same discovery filters and copies the selected files
+to a mounted USB drive. It does not create embeddings or touch ChromaDB.
+
+```bash
+.venv/bin/python export_to_usb.py
+```
+
+The mounted USB drive is detected automatically. When more than one is mounted,
+choose one explicitly:
+
+```bash
+.venv/bin/python export_to_usb.py --usb /run/media/mnadais/USB
+```
+
+Files are copied into `rag-dataset/` on the drive, keeping their paths relative
+to the home directory. Files already present with the same size and modified
+time are skipped. Use `--dry-run` to see what would be copied without writing.
+
 ## Update the environment
 
 After changing `pyproject.toml`, run:
