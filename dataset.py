@@ -1,6 +1,7 @@
 
 import os
 import hashlib
+import re
 from tqdm import tqdm
 
 
@@ -21,19 +22,139 @@ SCAN_DIRS = [
     for folder in config["scan_dirs"]
 ]
 
-SKIP_DIRS = {
+CACHE_TOOLCHAIN_DIRS = {
     ".git",
     ".venv",
     "venv",
     "__pycache__",
     "node_modules",
     ".cache",
+    "cache",
+    "caches",
+    ".cargo",
+    ".rustup",
+    ".npm",
+    ".nvm",
+    ".sdkman",
+    ".gradle",
+    ".m2",
+    ".local",
+    "site-packages",
+    "dist-packages",
+    "target",
+    "build",
+    ".tox",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".idea",
+    ".vscode",
     ".ssh",
     ".gnupg",
     ".aws",
     ".kube",
     ".ollama"
 }
+
+LOG_DIRS = {
+    "log",
+    "logs",
+    "logging"
+}
+
+LOG_NAME_PATTERN = re.compile(
+    r"(?:"
+    r"\.log(?:\.|$)"
+    r"|(?:^|[_-])log(?:[_.-]|$)"
+    r")",
+    re.IGNORECASE
+)
+
+TIMESTAMP_PATTERN = re.compile(
+    r"(?:"
+    r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}"
+    r"|"
+    r"\d{2}:\d{2}:\d{2}(?:\.\d+)?"
+    r")"
+)
+
+LOG_LEVEL_PATTERN = re.compile(
+    r"(?:"
+    r"\[(?:TRACE|DEBUG|INFO|WARN(?:ING)?|ERROR|FATAL)\]"
+    r"|"
+    r"\b(?:TRACE|DEBUG|INFO|WARN(?:ING)?|ERROR|FATAL)\b"
+    r")",
+    re.IGNORECASE
+)
+
+STACK_TRACE_PATTERN = re.compile(
+    r"(?:"
+    r"^\s*(?:at|traceback|caused by)\b"
+    r"|"
+    r"\b(?:exception|error):"
+    r")",
+    re.IGNORECASE | re.MULTILINE
+)
+
+
+def is_cache_toolchain_directory(name):
+    return name.lower() in {
+        directory.lower()
+        for directory in CACHE_TOOLCHAIN_DIRS
+    }
+
+
+def is_log_directory(name):
+    return name.lower() in LOG_DIRS
+
+
+def has_log_filename(name):
+    return bool(LOG_NAME_PATTERN.search(name))
+
+
+def has_log_content(filepath):
+    try:
+        with open(filepath, "r", encoding="utf-8-sig") as file:
+            sample = file.read(64 * 1024)
+
+    except (UnicodeDecodeError, PermissionError, OSError):
+        return False
+
+    lines = [
+        line.strip()
+        for line in sample.splitlines()
+        if line.strip()
+    ]
+
+    if not lines:
+        return False
+
+    timestamp_lines = sum(
+        bool(TIMESTAMP_PATTERN.search(line))
+        for line in lines
+    )
+    level_lines = sum(
+        bool(LOG_LEVEL_PATTERN.search(line))
+        for line in lines
+    )
+    stack_trace_lines = len(STACK_TRACE_PATTERN.findall(sample))
+
+    return (
+        timestamp_lines >= 3
+        or level_lines >= 2
+        or (
+            timestamp_lines >= 1
+            and level_lines >= 1
+        )
+        or stack_trace_lines >= 3
+    )
+
+
+def is_log_file(filepath):
+    return (
+        has_log_filename(os.path.basename(filepath))
+        or has_log_content(filepath)
+    )
 
 
 # ==========================================
@@ -78,6 +199,10 @@ def discover_files():
     total_size = 0
     readable_size = 0
     scanned = 0
+    log_files = 0
+    unreadable_files = 0
+    cache_directories = 0
+    log_directories = 0
 
     print("\nScanning configured directories:\n")
 
@@ -113,11 +238,25 @@ def discover_files():
                 followlinks=False
             ):
 
-                dirs[:] = [
-                    d for d in dirs
-                    if d not in SKIP_DIRS
-                    and not os.path.islink(os.path.join(root, d))
-                ]
+                kept_dirs = []
+
+                for directory in dirs:
+                    directory_path = os.path.join(root, directory)
+
+                    if os.path.islink(directory_path):
+                        continue
+
+                    if is_cache_toolchain_directory(directory):
+                        cache_directories += 1
+                        continue
+
+                    if is_log_directory(directory):
+                        log_directories += 1
+                        continue
+
+                    kept_dirs.append(directory)
+
+                dirs[:] = kept_dirs
 
                 for filename in files:
 
@@ -126,6 +265,10 @@ def discover_files():
                     progress.update(1)
 
                     if os.path.islink(filepath):
+                        continue
+
+                    if is_log_file(filepath):
+                        log_files += 1
                         continue
 
                     try:
@@ -155,9 +298,12 @@ def discover_files():
         unit="file"
     ):
 
-        if is_readable(filepath):
-            readable_files.append(filepath)
-            readable_size += os.path.getsize(filepath)
+        if not is_readable(filepath):
+            unreadable_files += 1
+            continue
+
+        readable_files.append(filepath)
+        readable_size += os.path.getsize(filepath)
 
     # Remove duplicate paths
     readable_files = sorted(set(readable_files))
@@ -168,8 +314,11 @@ def discover_files():
 
     print("\n========== SCAN COMPLETE ==========")
     print(f"Files discovered:       {scanned}")
-    print(f"Readable text files:    {len(readable_files)}")
-    print(f"Skipped files:          {scanned - len(readable_files)}")
+    print(f"Data files:             {len(readable_files)}")
+    print(f"Log files skipped:      {log_files}")
+    print(f"Unreadable files:       {unreadable_files}")
+    print(f"Cache/toolchain dirs:   {cache_directories}")
+    print(f"Log dirs skipped:       {log_directories}")
 
     print("-----------------------------------")
     print(f"Total size scanned:     {format_size(total_size)}")
