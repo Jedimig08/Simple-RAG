@@ -48,7 +48,8 @@ overwritten when `setup.sh` runs again.
 The initial scan skips common cache and toolchain directories, log directories,
 and log files. Files with ambiguous names are sampled for log-like timestamps,
 levels, and stack traces. Keep `scan_dirs` limited to directories that should
-be indexed.
+be indexed. The scan writes the exact selected paths to `index_manifest.txt`
+for debugging and reports their total size.
 
 ## Install and start Ollama
 

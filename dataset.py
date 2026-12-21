@@ -13,6 +13,8 @@ import tomllib
 from pathlib import Path
 
 CONFIG_PATH = Path(__file__).parent / "config.toml"
+PROJECT_DIR = Path(__file__).resolve().parent
+INDEX_MANIFEST_PATH = PROJECT_DIR / "index_manifest.txt"
 
 with open(CONFIG_PATH, "rb") as file:
     config = tomllib.load(file)
@@ -155,6 +157,19 @@ def is_log_file(filepath):
         has_log_filename(os.path.basename(filepath))
         or has_log_content(filepath)
     )
+
+
+def write_index_manifest(files):
+    try:
+        INDEX_MANIFEST_PATH.write_text(
+            "\n".join(files) + ("\n" if files else ""),
+            encoding="utf-8"
+        )
+
+    except OSError as error:
+        raise RuntimeError(
+            f"Could not write index manifest: {INDEX_MANIFEST_PATH}"
+        ) from error
 
 
 # ==========================================
@@ -307,6 +322,7 @@ def discover_files():
 
     # Remove duplicate paths
     readable_files = sorted(set(readable_files))
+    write_index_manifest(readable_files)
 
     # --------------------------------------
     # SCAN REPORT
@@ -322,7 +338,8 @@ def discover_files():
 
     print("-----------------------------------")
     print(f"Total size scanned:     {format_size(total_size)}")
-    print(f"Readable files size:    {format_size(readable_size)}")
+    print(f"Files to index size:    {format_size(readable_size)}")
+    print(f"Index manifest:         {INDEX_MANIFEST_PATH}")
     print("===================================\n")
 
     return readable_files

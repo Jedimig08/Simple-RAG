@@ -226,4 +226,4 @@ chroma_db/
 
 # Local machine configuration
 config.toml
-data/
+index_manifest.txt
