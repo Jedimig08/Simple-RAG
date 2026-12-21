@@ -1,7 +1,8 @@
 from tqdm import tqdm
-from dataset import load_file
+from dataset import load_file, format_size
 import hashlib
 import os
+import time
 import ollama   
 from database import collection
 
@@ -16,6 +17,14 @@ CHUNK_SIZE = 1200
 CHUNK_OVERLAP = 150
 
 BATCH_SIZE = 32
+
+
+def format_rate(byte_count, elapsed_seconds):
+
+    if elapsed_seconds <= 0:
+        return "0 B/s"
+
+    return f"{format_size(byte_count / elapsed_seconds)}/s"
 
 
 # ==========================================
@@ -185,16 +194,30 @@ def index_files(files):
     chunk_step = CHUNK_SIZE - CHUNK_OVERLAP
 
     for filepath in files:
-        file_entries.append(filepath)
 
         try:
             file_size = os.path.getsize(filepath)
         except OSError:
             file_size = 0
 
+        file_entries.append((filepath, file_size))
         estimated_total_chunks += (
             file_size + chunk_step - 1
         ) // chunk_step
+
+    processed_bytes = 0
+    started_at = time.monotonic()
+
+    def update_rate():
+        progress.set_postfix(
+            indexed=indexed,
+            unchanged=unchanged,
+            failed=failed,
+            rate=format_rate(
+                processed_bytes,
+                time.monotonic() - started_at
+            )
+        )
 
     # Process all discovered files
     with tqdm(
@@ -203,14 +226,17 @@ def index_files(files):
         unit="chunk"
     ) as progress:
 
-        for filepath in file_entries:
+        for filepath, file_size in file_entries:
 
             # Read one file
             file_data = load_file(filepath)
 
             if file_data is None:
                 skipped += 1
+                update_rate()
                 continue
+
+            processed_bytes += file_size
 
             try:
 
@@ -235,11 +261,7 @@ def index_files(files):
                     f"Failed: {filepath} - {error}"
                 )
 
-            progress.set_postfix(
-                indexed=indexed,
-                unchanged=unchanged,
-                failed=failed
-            )
+            update_rate()
 
     # Final report
     print("\n========== INDEXING COMPLETE ==========")
@@ -253,6 +275,10 @@ def index_files(files):
 
     print(f"New chunks:        {total_chunks}")
     print(f"Total DB chunks:   {collection.count()}")
+    print(
+        f"Average rate:      "
+        f"{format_rate(processed_bytes, time.monotonic() - started_at)}"
+    )
 
     print("=======================================\n")
 
