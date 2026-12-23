@@ -21,3 +21,23 @@ batch_size = 32
 top_k = 5
 context_token_budget = 3000
 max_answer_tokens = 512
+
+[extraction]
+enabled_formats = [
+    "text",
+    "html",
+    "xml",
+    "pdf",
+    "docx",
+    "odt",
+    "rtf"
+]
+
+[extraction.sqlite]
+enabled = false
+max_rows_per_table = 10000
+
+# [[extraction.sqlite.databases]]
+# path = "~/Notes/notes.sqlite"
+# tables = ["notes"]
+# columns = ["title", "body"]

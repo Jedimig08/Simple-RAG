@@ -1,11 +1,11 @@
 
 import os
-import hashlib
 import re
 from pathlib import Path
 
 from tqdm import tqdm
 from config import PROJECT_DIR, SCAN_DIRS
+from extraction import ExtractionError, extract_file
 
 
 CACHE_TOOLCHAIN_DIRS = {
@@ -70,8 +70,6 @@ ALLOWED_HIDDEN_DIRS = set()
 TOOLCHAIN_DIR_PREFIXES = (
     "esp-idf",
 )
-
-MIN_FILE_BYTES = 256
 
 PERSONAL_EXTENSIONS = {
     ".md", ".markdown", ".txt",
@@ -211,10 +209,6 @@ def is_junk_filename(name):
     return bool(JUNK_FILENAME_PATTERN.fullmatch(name))
 
 
-def is_too_small(file_size):
-    return file_size < MIN_FILE_BYTES
-
-
 def is_log_directory(name):
     return name.lower() in LOG_DIRS
 
@@ -289,26 +283,10 @@ def is_log_file(filepath):
 def is_readable(filepath):
 
     try:
-        has_content = False
+        result = extract_file(filepath)
+        return bool(result.text.strip())
 
-        with open(filepath, "r", encoding="utf-8-sig") as file:
-
-            while True:
-
-                block = file.read(64 * 1024)
-
-                if not block:
-                    break
-
-                if "\x00" in block:
-                    return False
-
-                if block.strip():
-                    has_content = True
-
-        return has_content
-
-    except (UnicodeDecodeError, PermissionError, OSError):
+    except ExtractionError:
         return False
 
 
@@ -332,7 +310,6 @@ def discover_files():
     log_directories = 0
     unsupported_files = 0
     junk_files = 0
-    tiny_files = 0
 
     print("\nScanning configured directories:\n")
 
@@ -433,10 +410,6 @@ def discover_files():
                     except OSError:
                         continue
 
-                    if is_too_small(file_size):
-                        tiny_files += 1
-                        continue
-
                     candidate_files.append(os.path.abspath(filepath))
                     total_size += file_size
                     scanned += 1
@@ -481,7 +454,6 @@ def discover_files():
     print(f"Project dirs skipped:   {project_directories}")
     print(f"Log dirs skipped:       {log_directories}")
     print(f"Junk filenames skipped: {junk_files}")
-    print(f"Tiny files skipped:     {tiny_files}")
     print(f"Unsupported files:      {unsupported_files}")
 
     print("-----------------------------------")
@@ -499,25 +471,18 @@ def discover_files():
 def load_file(filepath):
 
     try:
-
-        with open(filepath, "rb") as file:
-            raw_content = file.read()
-
-        content = raw_content.decode("utf-8-sig")
-
-        if not content.strip() or "\x00" in content:
-            return None
-
-        file_hash = hashlib.sha256(raw_content).hexdigest()
+        result = extract_file(filepath)
 
         return {
             "filename": os.path.basename(filepath),
             "path": os.path.abspath(filepath),
-            "content": content,
-            "file_hash": file_hash
+            "content": result.text,
+            "file_hash": result.file_hash,
+            "extractor": result.extractor,
+            "extractor_version": result.extractor_version,
         }
 
-    except (UnicodeDecodeError, PermissionError, OSError):
+    except ExtractionError:
         return None
 
 def format_size(size_bytes):

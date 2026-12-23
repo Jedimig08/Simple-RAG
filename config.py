@@ -40,3 +40,5 @@ BATCH_SIZE = CONFIG["indexing"]["batch_size"]
 TOP_K = CONFIG["rag"]["top_k"]
 CONTEXT_TOKEN_BUDGET = CONFIG["rag"]["context_token_budget"]
 MAX_ANSWER_TOKENS = CONFIG["rag"]["max_answer_tokens"]
+
+EXTRACTION_CONFIG = CONFIG.get("extraction", {})
