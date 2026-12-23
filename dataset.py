@@ -2,26 +2,11 @@
 import os
 import hashlib
 import re
-from tqdm import tqdm
-
-
-# ==========================================
-# CONFIGURATION
-# ==========================================
-
-import tomllib
 from pathlib import Path
 
-CONFIG_PATH = Path(__file__).parent / "config.toml"
-PROJECT_DIR = Path(__file__).resolve().parent
+from tqdm import tqdm
+from config import PROJECT_DIR, SCAN_DIRS
 
-with open(CONFIG_PATH, "rb") as file:
-    config = tomllib.load(file)
-
-SCAN_DIRS = [
-    Path(folder).expanduser()
-    for folder in config["scan_dirs"]
-]
 
 CACHE_TOOLCHAIN_DIRS = {
     ".git",

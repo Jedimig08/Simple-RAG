@@ -1,24 +1,13 @@
 import ollama
-import chromadb
-from pathlib import Path
-
-# Models
-EMBEDDING_MODEL = "all-minilm"
-LANGUAGE_MODEL = "hf.co/bartowski/Llama-3.2-1B-Instruct-GGUF:latest"
-
-# Database location
-PROJECT_DIR = Path(__file__).resolve().parent
-DB_PATH = PROJECT_DIR / "chroma_db"
-
-# Connect to ChromaDB
-client = chromadb.PersistentClient(
-    path=str(DB_PATH)
+from config import (
+    CHAT_MODEL,
+    CONTEXT_TOKEN_BUDGET,
+    EMBEDDING_MODEL,
+    MAX_ANSWER_TOKENS,
+    TOP_K,
 )
+from database import collection
 
-collection = client.get_or_create_collection(
-    name="computer_files_minilm",
-    metadata={"hnsw:space": "cosine"}
-)
 
 def cosine_similarity(a, b):
   dot_product = sum([x * y for x, y in zip(a, b)])
@@ -26,7 +15,9 @@ def cosine_similarity(a, b):
   norm_b = sum([x ** 2 for x in b]) ** 0.5
   return dot_product / (norm_a * norm_b)
 
-def retrieve(query, top_n=3):
+def retrieve(query, top_n=None):
+    if top_n is None:
+        top_n = TOP_K
 
     # Generate embedding for the user's question
     query_embedding = ollama.embed(
@@ -76,12 +67,16 @@ def main():
     # print(instruction_prompt)
 
     stream = ollama.chat(
-    model=LANGUAGE_MODEL,
-    messages=[
-        {'role': 'system', 'content': instruction_prompt},
-        {'role': 'user', 'content': input_query},
-    ],
-    stream=True,
+        model=CHAT_MODEL,
+        messages=[
+            {'role': 'system', 'content': instruction_prompt},
+            {'role': 'user', 'content': input_query},
+        ],
+        stream=True,
+        options={
+            'num_ctx': CONTEXT_TOKEN_BUDGET,
+            'num_predict': MAX_ANSWER_TOKENS,
+        },
     )
 
     # print the response from the chatbot in real-time

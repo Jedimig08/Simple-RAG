@@ -5,18 +5,12 @@ import os
 import time
 import ollama   
 from database import collection
-
-
-# ==========================================
-# CONFIGURATION
-# ==========================================
-
-EMBEDDING_MODEL = "all-minilm"
-
-CHUNK_SIZE = 1200
-CHUNK_OVERLAP = 150
-
-BATCH_SIZE = 32
+from config import (
+    BATCH_SIZE,
+    CHUNK_OVERLAP,
+    CHUNK_SIZE,
+    EMBEDDING_MODEL,
+)
 
 
 def format_rate(byte_count, elapsed_seconds):
