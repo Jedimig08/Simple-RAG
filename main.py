@@ -1,4 +1,6 @@
 import ollama
+from pathlib import Path
+
 from config import (
     CHAT_MODEL,
     CONTEXT_TOKEN_BUDGET,
@@ -29,22 +31,53 @@ def retrieve(query, top_n=None):
     results = collection.query(
         query_embeddings=[query_embedding],
         n_results=top_n,
-        include=["documents", "distances", "metadatas"]
+        include=["documents", "distances", "metadatas"],
     )
 
-    # Extract chunks and similarities
     retrieved_chunks = []
 
-    for chunk, distance in zip(
+    for chunk_id, chunk, distance, metadata in zip(
+        results['ids'][0],
         results['documents'][0],
-        results['distances'][0]
+        results['distances'][0],
+        results['metadatas'][0],
     ):
         similarity = 1 - distance
 
-        retrieved_chunks.append((chunk, similarity))
+        retrieved_chunks.append({
+            "chunk_id": chunk_id,
+            "text": chunk,
+            "filename": metadata["filename"],
+            "path": metadata["path"],
+            "chunk_index": metadata["chunk_index"],
+            "similarity": similarity,
+        })
 
     return retrieved_chunks
 
+
+def source_path(path):
+    source = Path(path)
+
+    try:
+        return str(source.relative_to(Path.home()))
+    except ValueError:
+        return str(source)
+
+
+def source_reference(source, source_number):
+    return (
+        f"[S{source_number}] "
+        f"{source_path(source['path'])}, "
+        f"chunk {source['chunk_index']}"
+    )
+
+
+def build_context(retrieved_chunks):
+    return "\n\n".join(
+        f"{source_reference(source, index)}\n{source['text']}"
+        for index, source in enumerate(retrieved_chunks, start=1)
+    )
 
 
 # Chatbot
@@ -53,15 +86,17 @@ def main():
     retrieved_knowledge = retrieve(input_query)
 
     print('Retrieved knowledge:')
-    for chunk, similarity in retrieved_knowledge:
-        print(f' - (similarity: {similarity:.2f}) {chunk}')
+    for index, source in enumerate(retrieved_knowledge, start=1):
+        print(
+            f' - (similarity: {source["similarity"]:.2f}) '
+            f'{source_reference(source, index)}'
+        )
 
-    context = '\n'.join(
-        f' - {chunk}' for chunk, similarity in retrieved_knowledge
-    )
+    context = build_context(retrieved_knowledge)
 
     instruction_prompt = f'''You are a helpful chatbot.
-    Use only the following pieces of context to answer the question. Don't make up any new information:
+    Use only the following pieces of context to answer the question.
+    Cite claims using [S1], [S2], etc. Do not make up any new information:
     {context}
     '''
     # print(instruction_prompt)

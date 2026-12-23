@@ -1,6 +1,7 @@
 import io
 import unittest
 from contextlib import redirect_stdout
+from pathlib import Path
 from unittest import mock
 
 import config
@@ -11,8 +12,14 @@ class RetrievalTests(unittest.TestCase):
 
     def test_retrieve_uses_configured_model_and_top_k(self):
         query_results = {
+            "ids": [["chunk-1"]],
             "documents": [["note"]],
             "distances": [[0.25]],
+            "metadatas": [[{
+                "filename": "notes.md",
+                "path": str(Path.home() / "Documents" / "notes.md"),
+                "chunk_index": 12,
+            }]],
         }
 
         with mock.patch.object(
@@ -35,7 +42,37 @@ class RetrievalTests(unittest.TestCase):
             n_results=config.TOP_K,
             include=["documents", "distances", "metadatas"],
         )
-        self.assertEqual(retrieved, [("note", 0.75)])
+        self.assertEqual(retrieved, [{
+            "chunk_id": "chunk-1",
+            "text": "note",
+            "filename": "notes.md",
+            "path": str(Path.home() / "Documents" / "notes.md"),
+            "chunk_index": 12,
+            "similarity": 0.75,
+        }])
+
+    def test_build_context_assigns_stable_source_references(self):
+        sources = [{
+            "chunk_id": "chunk-1",
+            "text": "A useful note.",
+            "filename": "notes.md",
+            "path": str(
+                Path.home()
+                / "Documents"
+                / "project-a"
+                / "notes.md"
+            ),
+            "chunk_index": 12,
+            "similarity": 0.75,
+        }]
+
+        context = main.build_context(sources)
+
+        self.assertEqual(
+            context,
+            "[S1] Documents/project-a/notes.md, chunk 12\n"
+            "A useful note.",
+        )
 
 
 class ChatTests(unittest.TestCase):
@@ -47,7 +84,14 @@ class ChatTests(unittest.TestCase):
         ), mock.patch.object(
             main,
             "retrieve",
-            return_value=[("note", 0.75)],
+            return_value=[{
+                "chunk_id": "chunk-1",
+                "text": "note",
+                "filename": "notes.md",
+                "path": str(Path.home() / "Documents" / "notes.md"),
+                "chunk_index": 12,
+                "similarity": 0.75,
+            }],
         ), mock.patch.object(
             main.ollama,
             "chat",
@@ -62,6 +106,12 @@ class ChatTests(unittest.TestCase):
             "num_ctx": config.CONTEXT_TOKEN_BUDGET,
             "num_predict": config.MAX_ANSWER_TOKENS,
         })
+        system_prompt = call["messages"][0]["content"]
+        self.assertIn(
+            "[S1] Documents/notes.md, chunk 12",
+            system_prompt,
+        )
+        self.assertIn("Cite claims using [S1]", system_prompt)
 
 
 if __name__ == "__main__":

@@ -191,6 +191,11 @@ Calls `discover_files()`, stops if nothing was found, then calls
 `index_files(files)`. Discovery and indexing are separate steps, so running
 discovery on its own is possible by calling `discover_files()` directly.
 
+The interactive retrieval flow keeps each Chroma result's chunk ID, text,
+filename, original path, chunk index, and similarity. It assigns source
+references such as `[S1] Documents/notes.md, chunk 12` and asks the chat model
+to cite claims with those references.
+
 ## Install and start Ollama
 
 Install Ollama:
