@@ -17,7 +17,14 @@ a local directory without touching the database.
   B/s, KB/s, MB/s, or GB/s rate.
 - Standalone export to a USB drive or local directory with resume support and a
   dry-run mode.
-- Stdlib unit tests for filters, indexing, main wiring, and export destinations.
+- Central `config.toml` for scan directories, models, database, indexing, RAG
+  limits, and extraction formats (see `config.example.toml`).
+- Document extraction for text, HTML, XML, PDF, DOCX, ODT, and RTF, with
+  explicitly configured, allowlisted SQLite extraction disabled by default.
+- Retrieval keeps source metadata and the chat model cites claims as `[S1]`,
+  `[S2]`, etc.
+- Stdlib unit tests for filters, extraction, indexing, main wiring, and export
+  destinations.
 
 ## Set up a new computer
 
@@ -185,16 +192,18 @@ Creates a persistent ChromaDB client at `database.path` and opens the
 `database.collection` collection with cosine distance. It prints the stored
 chunk count and database location when imported.
 
-### Entry point — `main.py`
+### Entry points — `build_database.py` and `main.py`
 
-Calls `discover_files()`, stops if nothing was found, then calls
-`index_files(files)`. Discovery and indexing are separate steps, so running
-discovery on its own is possible by calling `discover_files()` directly.
+`build_database.py` is the indexing entry point: it calls `discover_files()`,
+stops if nothing was found, then calls `index_files(files)`. Discovery and
+indexing are separate steps, so running discovery on its own is possible by
+calling `discover_files()` directly.
 
-The interactive retrieval flow keeps each Chroma result's chunk ID, text,
-filename, original path, chunk index, and similarity. It assigns source
-references such as `[S1] Documents/notes.md, chunk 12` and asks the chat model
-to cite claims with those references.
+`main.py` is the question-answering entry point. Its interactive retrieval flow
+keeps each Chroma result's chunk ID, text, filename, original path, chunk
+index, and similarity. It assigns source references such as
+`[S1] Documents/notes.md, chunk 12` and asks the chat model to cite claims with
+those references.
 
 ## Install and start Ollama
 
@@ -216,28 +225,28 @@ In another terminal, download the embedding model used by the code:
 ollama pull all-minilm
 ```
 
-Ollama must be running before `main.py` is started. If you change
+Ollama must be running before indexing or question answering is started. Also
+pull the chat model configured in `models.chat`. If you change
 `models.embedding`, pull that model too and rebuild the index, because the
 model name is part of every chunk ID.
 
 ## Run the project
 
+Index the dataset:
+
 ```bash
-.venv/bin/python main.py
+uv run python build_database.py
 ```
 
-Or with `uv`:
+Ask questions:
 
 ```bash
 uv run python main.py
 ```
 
-Or after activating the environment:
-
-```bash
-source .venv/bin/activate
-python main.py
-```
+Or use the environment directly (`.venv/bin/python build_database.py` /
+`.venv/bin/python main.py`), or activate it first with
+`source .venv/bin/activate`.
 
 Deleting `chroma_db/` wipes the database; the next run recreates it empty.
 
@@ -283,7 +292,9 @@ scans may include the exported copies.
 - `test_dataset_filters.py` — directory, filename, size, and log filtering,
   including an end-to-end discovery test.
 - `test_indexer.py` — rate formatting and progress postfix reporting.
-- `test_main.py` — `main()` calls the indexer only when files were found.
+- `test_extraction.py` — format extraction, including allowlisted SQLite.
+- `test_build_database.py` — indexing entry point wiring.
+- `test_main.py` — question-answering wiring and source references.
 - `test_export.py` — USB detection, destination selection, copying, resume, and
   dry-run behavior.
 - `benchmark_concurrency.py` — manual benchmark helper (not part of the test
@@ -303,4 +314,12 @@ preserve exact dependency versions.
 ## Local files
 
 `.venv/`, `config.toml`, and `chroma_db/` are local or generated and ignored by
-Git. The application creates `chroma_db/` when it runs.
+Git. The application creates `chroma_db/` when it runs. `config.toml` contains
+personal scan paths, so never commit it; commit `config.example.toml` instead.
+
+## Successor project
+
+Development continues in [local-rag](https://github.com/Jedimig08/local-rag),
+which builds on this codebase and adds global-question support (corpus
+statistics, cluster cards, and a hybrid router — see its `PLAN.md`). Changes
+made here are synced there.
