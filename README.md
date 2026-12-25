@@ -142,10 +142,10 @@ token such as `[INFO]`, or a timestamp plus 3 stack-trace lines. Level words in
 ordinary prose no longer make a personal note look like a log.
 
 The scan prints a report with file counts, skip counters for every filter, and
-the total size scanned versus the size selected. Before indexing, `build_database.py`
-creates a temporary text report containing the exact selected paths and prints
-its location. The report is removed automatically after indexing finishes or
-fails.
+the total size scanned versus the size selected. `build_database.py` creates a
+temporary text report containing the exact selected paths and prints its location
+before prompting for confirmation. The report is removed automatically after
+indexing finishes or fails, or when indexing is cancelled.
 `load_file()` reads one selected file and returns its name, path, extracted
 content, extractor name/version, and a SHA-256 hash of the raw bytes for the
 indexer.

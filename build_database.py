@@ -27,6 +27,16 @@ def remove_index_report(report_path):
         print(f"Could not remove temporary report {report_path}: {error}")
 
 
+def confirm_indexing():
+    while True:
+        answer = input("Start indexing? [y/n]: ").strip().lower()
+
+        if answer in {"y", "n"}:
+            return answer == "y"
+
+        print("Please enter 'y' or 'n'.")
+
+
 def main():
 
     # PHASE 1: Discover readable files
@@ -37,10 +47,15 @@ def main():
         return
 
     report_path = create_index_report(files)
+    print(f"Temporary index report: {report_path}")
+
+    if not confirm_indexing():
+        remove_index_report(report_path)
+        print("Indexing cancelled.")
+        return
 
     # PHASE 2: Send files to the indexer
     try:
-        print(f"Temporary index report: {report_path}")
         index_files(files)
     finally:
         remove_index_report(report_path)
