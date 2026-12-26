@@ -1,5 +1,11 @@
 # Simple-RAG
 
+A small, stable local RAG assistant: ask questions over your own documents
+with Ollama embeddings, ChromaDB storage, and cited answers — no cloud LLM
+required. For the experimental successor with Colab indexing and planned
+global-question support, see
+[local-rag](https://github.com/Jedimig08/local-rag).
+
 Simple-RAG selects personal text files from configured directories, generates
 embeddings with a local Ollama model, and stores them in a ChromaDB collection.
 `export.py` uses the same selection logic to copy the dataset to a USB drive or
@@ -269,7 +275,7 @@ When more than one drive is mounted, choose one explicitly; `--usb` with no
 value still auto-detects:
 
 ```bash
-.venv/bin/python export.py --usb /run/media/mnadais/USB
+.venv/bin/python export.py --usb /run/media/$USER/USB
 ```
 
 To a local directory (created if it does not exist):
